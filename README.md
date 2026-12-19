@@ -1,7 +1,8 @@
 # lbrn2xcs
 
-Batch-convert LightBurn projects (`.lbrn` / `.lbrn2`) toward xTool Creative Space
-(XCS) — via SVG/DXF, or as native `.xcs` project files.
+Batch-convert LightBurn projects (`.lbrn` / `.lbrn2`) and SVG artwork toward
+xTool Creative Space (XCS) — via SVG/DXF, or as native `.xcs` and `.lbrn2`
+project files.
 
 Free and open source (MIT), from the makers of
 [StrataBurn](https://strataburn.com). There is also a
@@ -34,9 +35,26 @@ lazily, so SVG and `.xcs` output work without it.
 lbrn2xcs "path/to/project.lbrn2"
 lbrn2xcs "path/to/library" --recursive --out converted/
 
-# Formats: svg (default), dxf, xcs, both (svg+dxf), all
+# Formats: svg (default), dxf, xcs, lbrn2, both (svg+dxf), all
 lbrn2xcs library --recursive --out converted/ --format both
+
+# SVG in, XCS and LightBurn out
+lbrn2xcs artwork.svg --format xcs
+lbrn2xcs artwork.svg --format lbrn2
 ```
+
+### SVG input
+
+An SVG has no layers, so they are made by colour, the way LightBurn and XCS do:
+each distinct stroke colour becomes one layer, and a colour that is exactly one
+of LightBurn's palette colours keeps its index (C00–C29). A shape with no stroke
+is read by its fill colour and becomes a fill layer. Units are honoured (`mm`,
+`in`, `px` at 96 dpi), as are `viewBox`, every `transform`, `<use>`, and styles
+set by attribute, `style=""` or a simple `<style>` sheet (what Illustrator and
+Inkscape write). Text (convert it to outlines first), images, gradients, clip
+paths and masks are not converted, and are counted in the per-file report.
+`.lbrn2` output carries a deliberately low placeholder power and speed on every
+layer; set them for your material.
 
 Output mirrors the input folder structure under `--out`. One bad file never
 aborts the batch — failures are listed at the end and the exit status is non-zero.
