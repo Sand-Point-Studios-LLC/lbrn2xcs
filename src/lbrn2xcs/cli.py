@@ -1,8 +1,8 @@
 """Command-line entry point for lbrn2xcs.
 
-    lbrn2xcs INPUT [--out DIR] [--format svg|dxf|both] [--recursive]
+    lbrn2xcs INPUT [--out DIR] [--format svg|dxf|xcs|lbrn2|both|all] [--recursive]
 
-INPUT is a ``.lbrn``/``.lbrn2`` file or a folder of them. Output mirrors the input
+INPUT is a ``.lbrn``/``.lbrn2``/``.svg`` file or a folder of them. Output mirrors the input
 folder structure under ``--out`` when recursing, so a nested library converts in
 one pass without collapsing everything into a single directory.
 """
@@ -19,7 +19,7 @@ from .model import Project
 from .settings_map import SOURCE_MACHINES, Machine, convert
 from .svg_out import project_to_svg
 
-SUFFIXES = (".lbrn", ".lbrn2")
+SUFFIXES = (".lbrn", ".lbrn2", ".svg")
 
 
 def _find_inputs(root: Path, recursive: bool) -> list[Path]:
@@ -90,6 +90,15 @@ def _settings_report(project: Project, machine: Machine) -> list[str]:
     return lines
 
 
+def parse_input(source: Path) -> Project:
+    """Read *source* by its extension: LightBurn project or SVG artwork."""
+    if source.suffix.lower() == ".svg":
+        from .svg_in import parse_svg
+
+        return parse_svg(source)
+    return parse_lbrn(source)
+
+
 def convert_one(
     source: Path,
     input_root: Path,
@@ -99,28 +108,36 @@ def convert_one(
     machine: Machine | None = None,
     power_scale: float = 1.0,
 ) -> tuple[Project, list[Path]]:
-    project = parse_lbrn(source)
+    project = parse_input(source)
     written: list[Path] = []
 
-    if "svg" in formats:
-        target = _output_path(source, input_root, out_dir, ".svg")
+    def target_for(suffix: str) -> Path | None:
+        """The output path, or None when it would overwrite the input itself."""
+        target = _output_path(source, input_root, out_dir, suffix)
+        if target.resolve() == source.resolve():
+            return None
         target.parent.mkdir(parents=True, exist_ok=True)
+        return target
+
+    if "svg" in formats and (target := target_for(".svg")):
         target.write_text(project_to_svg(project, title=source.stem), encoding="utf-8")
         written.append(target)
 
-    if "dxf" in formats:
+    if "dxf" in formats and (target := target_for(".dxf")):
         from .dxf_out import write_dxf  # lazy: only needed when DXF is requested
 
-        target = _output_path(source, input_root, out_dir, ".dxf")
-        target.parent.mkdir(parents=True, exist_ok=True)
         write_dxf(project, target, tolerance=tolerance)
         written.append(target)
 
-    if "xcs" in formats:
+    if "lbrn2" in formats and (target := target_for(".lbrn2")):
+        from .lbrn_out import write_lbrn2
+
+        write_lbrn2(project, target, title=source.name)
+        written.append(target)
+
+    if "xcs" in formats and (target := target_for(".xcs")):
         from .xcs_out import write_xcs
 
-        target = _output_path(source, input_root, out_dir, ".xcs")
-        target.parent.mkdir(parents=True, exist_ok=True)
         write_xcs(
             project,
             target,
@@ -136,18 +153,19 @@ def convert_one(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="lbrn2xcs",
-        description="Batch-convert LightBurn (.lbrn/.lbrn2) projects toward XCS.",
+        description="Convert LightBurn projects and SVG artwork to XCS, LightBurn, SVG and DXF.",
     )
-    parser.add_argument("input", type=Path, help="A .lbrn/.lbrn2 file or a folder of them")
+    parser.add_argument("input", type=Path, help="A .lbrn/.lbrn2/.svg file or a folder of them")
     parser.add_argument(
         "--out", type=Path, default=None, help="Output directory (default: alongside each input)"
     )
     parser.add_argument(
         "--format",
-        choices=("svg", "dxf", "xcs", "both", "all"),
+        choices=("svg", "dxf", "xcs", "lbrn2", "both", "all"),
         default="svg",
         help=(
-            "Output format(s). 'both' = svg+dxf. 'xcs' writes native XCS project "
+            "Output format(s). 'both' = svg+dxf; 'lbrn2' writes a LightBurn project. "
+            "'xcs' writes native XCS project "
             "files and is EXPERIMENTAL — verify one opens in your XCS build before "
             "trusting a batch (see docs/plan.md)."
         ),
@@ -186,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
 
     formats: tuple[str, ...] = {
         "both": ("svg", "dxf"),
-        "all": ("svg", "dxf", "xcs"),
+        "all": ("svg", "dxf", "xcs", "lbrn2"),
     }.get(args.format, (args.format,))
 
     machine = SOURCE_MACHINES.get(args.source_machine)
@@ -199,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
 
     inputs = _find_inputs(args.input, args.recursive)
     if not inputs:
-        print("No .lbrn/.lbrn2 files found.", file=sys.stderr)
+        print("No .lbrn/.lbrn2/.svg files found.", file=sys.stderr)
         return 1
 
     if not args.quiet:
